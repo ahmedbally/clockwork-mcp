@@ -1,11 +1,11 @@
 {
-  "name": "clockwork-mcp",
+  "name": "clockwork-mcp-remote",
   "version": "1.0.0",
   "description": "MCP server for Laravel Clockwork - debug any Laravel application via the Clockwork HTTP API, dynamically, from any MCP client",
   "type": "module",
   "main": "dist/index.js",
   "bin": {
-    "clockwork-mcp": "dist/index.js"
+    "clockwork-mcp-remote": "dist/index.js"
   },
   "scripts": {
     "build": "tsup",

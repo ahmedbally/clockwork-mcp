@@ -1,8 +1,8 @@
-# clockwork-mcp
+# clockwork-mcp-remote
 
-MCP server that plugs AI coding assistants into **Laravel Clockwork** — query performance, N+1 detection, slow query analysis, exceptions, and full request debugging for any Laravel application.
+MCP server that plugs AI coding assistants into **Laravel Clockwork** — remotely. Query performance, N+1 detection, slow query analysis, exceptions, and full request debugging for **any Laravel application, anywhere** — localhost, staging, or production.
 
-What makes it different: **no configuration, no local PHP, no filesystem access.** Point it at any Clockwork-enabled URL — localhost, staging, or production — and start debugging. Switch between applications freely, all from a single server instance.
+There are other Clockwork MCP servers, but they require the Laravel project to live on your machine — PHP installed, filesystem access, running alongside the app. **clockwork-mcp-remote** has no such requirement: it speaks the Clockwork HTTP API directly, so you can debug a deployed application from your editor without SSH, shared folders, or a local checkout.
 
 ```
 You: "Connect to https://staging.my-app.com and find slow queries in the last hour"
@@ -16,7 +16,7 @@ The server consumes the Clockwork HTTP API (`/__clockwork`) exposed by the [itsg
 2. All other tools accept the same parameters — or reuse an existing connection
 3. Credentials are cached per URL, so switching apps is instant
 
-For local development it can also auto-detect a Laravel project in the working directory and read Clockwork storage directly (artisan or file storage), no HTTP required.
+It also works locally: when run inside a Laravel project it can auto-detect the app and read Clockwork storage directly (artisan or file storage), no HTTP required. Remote debugging is simply the default story.
 
 ## Installation
 
@@ -28,7 +28,7 @@ For local development it can also auto-detect a Laravel project in the working d
   "mcp": {
     "clockwork": {
       "type": "local",
-      "command": ["npx", "-y", "clockwork-mcp"]
+      "command": ["npx", "-y", "clockwork-mcp-remote"]
     }
   }
 }
@@ -41,7 +41,7 @@ For local development it can also auto-detect a Laravel project in the working d
   "mcpServers": {
     "clockwork": {
       "command": "npx",
-      "args": ["-y", "clockwork-mcp"]
+      "args": ["-y", "clockwork-mcp-remote"]
     }
   }
 }
@@ -54,7 +54,7 @@ For local development it can also auto-detect a Laravel project in the working d
   "mcp": {
     "clockwork": {
       "type": "local",
-      "command": ["node", "/path/to/clockwork-mcp/dist/index.js"]
+      "command": ["node", "/path/to/clockwork-mcp-remote/dist/index.js"]
     }
   }
 }

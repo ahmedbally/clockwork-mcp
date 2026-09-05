@@ -30,7 +30,7 @@ import * as schemas from './types/tools.js';
  */
 export function createServer() {
   const server = new McpServer({
-    name: 'clockwork-mcp',
+    name: 'clockwork-mcp-remote',
     version: '0.1.0',
   });
 
