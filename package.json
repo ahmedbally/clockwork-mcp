@@ -1,0 +1,67 @@
+{
+  "name": "clockwork-mcp",
+  "version": "1.0.0",
+  "description": "MCP server for Laravel Clockwork - debug any Laravel application via the Clockwork HTTP API, dynamically, from any MCP client",
+  "type": "module",
+  "main": "dist/index.js",
+  "bin": {
+    "clockwork-mcp": "dist/index.js"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup --watch",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "lint": "eslint src/",
+    "typecheck": "tsc --noEmit",
+    "format": "prettier --write .",
+    "format:check": "prettier --check ."
+  },
+  "keywords": [
+    "mcp",
+    "mcp-server",
+    "clockwork",
+    "laravel",
+    "debugging",
+    "performance",
+    "n-plus-one",
+    "slow-queries",
+    "ai"
+  ],
+  "author": "Ahmed Bally",
+  "license": "MIT",
+  "homepage": "https://github.com/ahmedbally/clockwork-mcp#readme",
+  "engines": {
+    "node": ">=18"
+  },
+  "files": [
+    "dist"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/ahmedbally/clockwork-mcp.git"
+  },
+  "bugs": {
+    "url": "https://github.com/ahmedbally/clockwork-mcp/issues"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.25.2",
+    "zod": "^4.3.5"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.19.2",
+    "@types/node": "^25.0.9",
+    "@typescript-eslint/eslint-plugin": "^8.53.0",
+    "@typescript-eslint/parser": "^8.53.0",
+    "eslint": "^9.19.2",
+    "tsup": "^8.5.1",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.53.0",
+    "vitest": "^3.2.4",
+    "@vitest/coverage-v8": "^3.2.4",
+    "prettier": "^3.5.3"
+  }
+}
