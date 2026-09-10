@@ -228,20 +228,6 @@ npm run typecheck # verify types
 npm run lint      # eslint
 ```
 
-## Releasing
-
-CI runs on every push and PR (typecheck → lint → build → tests). Publishing is **GitHub-Release-driven** and uses **npm Trusted Publishers** (OIDC — no token secret in CI):
-
-```bash
-# 1. Bump "version" in package.json, commit and push to main
-# 2. Create a GitHub Release (web UI, or):
-gh release create v1.0.1 --generate-notes --repo ahmedbally/clockwork-mcp
-```
-
-On publish, the workflow verifies the release tag matches `package.json`, runs the full verification, publishes to npm with a provenance attestation, and appends the published version to the release notes.
-
-**One-time setup** (repo owner): on npmjs.com → `clockwork-mcp-remote` → Settings → *Trusted Publisher*, add `ahmedbally/clockwork-mcp` with workflow `publish.yml` (no environment). Until that's configured, release publishing will fail with 403.
-
 ## Requirements
 
 - Node.js 18+
