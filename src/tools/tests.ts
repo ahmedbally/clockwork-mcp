@@ -1,6 +1,7 @@
 import type { Storage } from '../storage/storage.js';
 import type { ClockworkRequest, IndexEntry } from '../types/clockwork.js';
 import type { ListTestsInput, GetTestInput } from '../types/tools.js';
+import { withIso } from './shared.js';
 
 /**
  * Lists test executions from Clockwork storage with optional filtering.
@@ -77,7 +78,7 @@ export async function getTest(
     return null;
   }
 
-  return request;
+  return request ? withIso(request) : null;
 }
 
 /**

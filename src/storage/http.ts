@@ -1,4 +1,5 @@
 import type { ClockworkRequest, IndexEntry } from '../types/clockwork.js';
+import { toIso } from '../tools/shared.js';
 
 export interface HttpStorageOptions {
   baseUrl: string;
@@ -36,6 +37,7 @@ export function toIndexEntry(payload: ClockworkRequest): IndexEntry {
   return {
     id: payload.id,
     time: payload.time,
+    timeIso: toIso(payload.time),
     type: payload.type ?? 'request',
     method: payload.method,
     uri: payload.uri,
@@ -255,6 +257,23 @@ export function createHttpStorage(options: HttpStorageOptions) {
       const all = seen.has(latest.id) ? requests : [latest, ...requests];
 
       return all.map(toIndexEntry).sort((a, b) => b.time - a.time);
+    },
+
+    async listAfter(afterId: string, limit = 100): Promise<IndexEntry[]> {
+      // /{id}/next/{n} returns up to n requests recorded after the given one.
+      const data = await authedFetch(
+        `/${encodeURIComponent(afterId)}/next/${Math.max(1, limit)}`
+      );
+      const requests = Array.isArray(data)
+        ? (data as ClockworkRequest[])
+        : data
+          ? [data as ClockworkRequest]
+          : [];
+
+      return requests
+        .filter((r) => r && r.id && r.id !== afterId)
+        .map(toIndexEntry)
+        .sort((a, b) => a.time - b.time);
     },
   };
 }

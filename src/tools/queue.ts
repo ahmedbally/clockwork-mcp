@@ -1,6 +1,28 @@
 import type { Storage } from '../storage/storage.js';
 import type { ClockworkRequest, IndexEntry } from '../types/clockwork.js';
 import type { ListQueueJobsInput, GetQueueJobInput } from '../types/tools.js';
+import { toIso, withIso } from './shared.js';
+
+
+/** Most recent requests scanned for in-request jobs. */
+const IN_REQUEST_SCAN_LIMIT = 100;
+
+/** A job that was dispatched (and, on the sync connection, run) inside a request. */
+export interface InRequestJob {
+  source: 'in-request';
+  name?: string;
+  connection?: string;
+  queue?: string;
+  time?: number;
+  timeIso?: string;
+  requestId: string;
+  request: string;
+}
+
+export interface QueueJobsWithInRequest {
+  jobs: IndexEntry[];
+  inRequestJobs: InRequestJob[];
+}
 
 /**
  * Lists queue jobs from Clockwork storage with optional filtering.
@@ -11,8 +33,20 @@ import type { ListQueueJobsInput, GetQueueJobInput } from '../types/tools.js';
  */
 export async function listQueueJobs(
   storage: Storage,
+  input: ListQueueJobsInput & { includeInRequest: true }
+): Promise<QueueJobsWithInRequest>;
+export async function listQueueJobs(
+  storage: Storage,
+  input: ListQueueJobsInput & { includeInRequest?: false | undefined }
+): Promise<IndexEntry[]>;
+export async function listQueueJobs(
+  storage: Storage,
   input: ListQueueJobsInput
-): Promise<IndexEntry[]> {
+): Promise<IndexEntry[] | QueueJobsWithInRequest>;
+export async function listQueueJobs(
+  storage: Storage,
+  input: ListQueueJobsInput
+): Promise<IndexEntry[] | QueueJobsWithInRequest> {
   let entries = await storage.list();
 
   // Filter to queue jobs only
@@ -63,8 +97,53 @@ export async function listQueueJobs(
   // Apply pagination
   const offset = input.offset ?? 0;
   const limit = input.limit ?? 20;
+  const jobs = entries.slice(offset, offset + limit);
 
-  return entries.slice(offset, offset + limit);
+  if (!input.includeInRequest) {
+    return jobs;
+  }
+
+  return { jobs, inRequestJobs: await listInRequestJobs(storage, input) };
+}
+
+/**
+ * Collects jobs recorded in `queueJobs` of recent non-job entries, filtered by
+ * the same queue / job / time options. Status cannot be filtered: Clockwork
+ * records the dispatch, not the outcome.
+ */
+async function listInRequestJobs(
+  storage: Storage,
+  input: ListQueueJobsInput
+): Promise<InRequestJob[]> {
+  let entries = (await storage.list()).filter((e) => e.type !== 'queue-job');
+  if (input.from !== undefined) entries = entries.filter((e) => e.time >= input.from!);
+  if (input.to !== undefined) entries = entries.filter((e) => e.time <= input.to!);
+
+  const requests = await storage.findMany(
+    entries.slice(0, IN_REQUEST_SCAN_LIMIT).map((e) => e.id)
+  );
+
+  const jobs: InRequestJob[] = [];
+  for (const request of requests) {
+    for (const job of request.queueJobs ?? []) {
+      if (input.queue && !job.queue?.includes(input.queue)) continue;
+      if (input.job && !job.name?.includes(input.job)) continue;
+      jobs.push({
+        source: 'in-request',
+        name: job.name,
+        connection: job.connection,
+        queue: job.queue,
+        time: job.time,
+        timeIso: toIso(job.time ?? request.time),
+        requestId: request.id,
+        request: [request.method, request.uri].filter(Boolean).join(' ') || request.commandName || '',
+      });
+    }
+  }
+
+  const offset = input.offset ?? 0;
+  const limit = input.limit ?? 20;
+  return jobs.slice(offset, offset + limit);
 }
 
 /**
@@ -84,7 +163,7 @@ export async function getQueueJob(
     return null;
   }
 
-  return request;
+  return request ? withIso(request) : null;
 }
 
 /**

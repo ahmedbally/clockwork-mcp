@@ -57,6 +57,7 @@ describe('toIndexEntry', () => {
     expect(toIndexEntry(payload)).toEqual({
       id: 'req-1',
       time: 1705312345,
+      timeIso: '2024-01-15T09:52:25Z',
       type: 'request',
       method: 'GET',
       uri: '/api/users',

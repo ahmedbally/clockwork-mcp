@@ -5,6 +5,7 @@ import { parseIndex } from './index-parser.js';
 import { findProjectPath, findStoragePath, type LocatorEnv } from './locator.js';
 import { createHttpStorage, type HttpStorageOptions } from './http.js';
 import type { ArtisanOptions } from './artisan.js';
+import { toIso } from '../tools/shared.js';
 
 export type StorageDriver = 'artisan' | 'file' | 'http';
 
@@ -22,6 +23,30 @@ export interface Storage {
   findMany(requestIds: string[]): Promise<ClockworkRequest[]>;
   latest(): Promise<ClockworkRequest | null>;
   list(): Promise<IndexEntry[]>;
+  /**
+   * Entries recorded after `afterId`, oldest first, at most `limit`.
+   * Returns an empty array when `afterId` is unknown to a local driver.
+   */
+  listAfter(afterId: string, limit?: number): Promise<IndexEntry[]>;
+}
+
+/**
+ * Emulates forward paging for drivers that can only list newest-first:
+ * takes the entries newer than `afterId` and returns them oldest first.
+ * @param entries - Entries, newest first
+ * @param afterId - Cursor entry ID
+ * @param limit - Maximum entries returned
+ * @returns Entries after the cursor, oldest first
+ */
+export function entriesAfter(entries: IndexEntry[], afterId: string, limit = 100): IndexEntry[] {
+  const index = entries.findIndex((e) => e.id === afterId);
+  if (index === -1) return [];
+  return entries.slice(0, index).reverse().slice(0, limit);
+}
+
+/** Adds `timeIso` to entries coming from local drivers. */
+function withIsoEntries(entries: IndexEntry[]): IndexEntry[] {
+  return entries.map((e) => (e.timeIso ? e : { ...e, timeIso: toIso(e.time) }));
 }
 
 /**
@@ -52,7 +77,19 @@ export function createStorage(options: StorageOptions): Storage {
       latest: () =>
         Promise.resolve(artisan.getLatestRequestViaArtisan(options.projectPath!, artisanOpts)),
       list: () =>
-        Promise.resolve(artisan.listRequestsViaArtisan(options.projectPath!, artisanOpts)),
+        Promise.resolve(
+          withIsoEntries(artisan.listRequestsViaArtisan(options.projectPath!, artisanOpts))
+        ),
+      listAfter: (afterId, limit) =>
+        Promise.resolve(
+          withIsoEntries(
+            entriesAfter(
+              artisan.listRequestsViaArtisan(options.projectPath!, artisanOpts),
+              afterId,
+              limit
+            )
+          )
+        ),
     };
   }
 
@@ -71,7 +108,11 @@ export function createStorage(options: StorageOptions): Storage {
         if (entries.length === 0) return Promise.resolve(null);
         return Promise.resolve(reader.readRequest(options.storagePath!, entries[0].id));
       },
-      list: () => Promise.resolve(parseIndex(options.storagePath!)),
+      list: () => Promise.resolve(withIsoEntries(parseIndex(options.storagePath!))),
+      listAfter: (afterId, limit) =>
+        Promise.resolve(
+          withIsoEntries(entriesAfter(parseIndex(options.storagePath!), afterId, limit))
+        ),
     };
   }
 
@@ -93,6 +134,7 @@ export function createStorage(options: StorageOptions): Storage {
       findMany: (requestIds) => httpStorage.findMany(requestIds),
       latest: () => httpStorage.latest(),
       list: () => httpStorage.list(),
+      listAfter: (afterId, limit) => httpStorage.listAfter(afterId, limit),
     };
   }
 

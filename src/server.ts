@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
@@ -17,6 +18,7 @@ import * as profilingTools from './tools/profiling.js';
 import * as queueTools from './tools/queue.js';
 import * as testTools from './tools/tests.js';
 import * as analysisTools from './tools/analysis.js';
+import * as correlationTools from './tools/correlation.js';
 import * as schemas from './types/tools.js';
 
 /**
@@ -28,10 +30,13 @@ import * as schemas from './types/tools.js';
  * await server.connect(transport);
  * ```
  */
+// package.json sits one level above both src/server.ts and dist/index.js.
+const { version } = createRequire(import.meta.url)('../package.json') as { version: string };
+
 export function createServer() {
   const server = new McpServer({
     name: 'clockwork-mcp-remote',
-    version: '0.1.0',
+    version,
   });
 
   // Storage cache keyed by connection target. The 'default' entry uses env
@@ -178,7 +183,8 @@ export function createServer() {
   // Request discovery tools
   server.tool(
     'list_requests',
-    'List recent Clockwork requests with optional filtering',
+    'List recent Clockwork requests (newest first) with filters: uri / uriRegex, method / methods / excludeMethods, status / minStatus / maxStatus, controllerRegex, type, from / to. ' +
+      'Pass afterId to read forward from an entry instead: the response becomes { entries (oldest first), cursor, hasMore }, and passing cursor back as afterId returns only newer entries. Every entry carries timeIso.',
     schemas.listRequestsSchema.shape,
     async (input) => {
       const result = await requestTools.listRequests(getStorageForCall(input), input as schemas.ListRequestsInput);
@@ -188,10 +194,13 @@ export function createServer() {
 
   server.tool(
     'get_request',
-    'Get full details of a specific request by ID',
-    { requestId: z.string().describe('Clockwork request ID'), ...schemas.connectionSchema.shape },
+    'Get a request by ID. Full requests can be very large: start with summary: true (status, duration, errors, DB counts, outgoing HTTP, jobs), then read only the sections you need (sections: ["log", "databaseQueries", ...]). maxValueLength truncates long strings.',
+    schemas.getRequestSchema.shape,
     async (input) => {
-      const result = await requestTools.getRequest(getStorageForCall(input), input.requestId);
+      const result = await requestTools.getRequest(
+        getStorageForCall(input),
+        input as schemas.GetRequestInput
+      );
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     }
   );
@@ -208,7 +217,7 @@ export function createServer() {
 
   server.tool(
     'search_requests',
-    'Search requests by controller, URI, status, or duration',
+    'Search requests by controller, URI, status (exact or range), duration, method, regex or time range',
     schemas.searchRequestsSchema.shape,
     async (input) => {
       const result = await requestTools.searchRequests(getStorageForCall(input), input as schemas.SearchRequestsInput);
@@ -219,7 +228,7 @@ export function createServer() {
   // Database tools
   server.tool(
     'get_queries',
-    'Get database queries for a request',
+    'Get database queries for a request. Filters: sqlRegex, table, kind (select/insert/update/delete/other), slow + threshold. countOnly returns { count }, e.g. to prove a request ran no UPDATE on a table.',
     schemas.getQueriesSchema.shape,
     async (input) => {
       const result = await dbTools.getQueries(getStorageForCall(input), input as schemas.GetQueriesInput);
@@ -322,7 +331,7 @@ export function createServer() {
   // Context tools
   server.tool(
     'get_logs',
-    'Get log entries for a request',
+    'Get log entries for a request. Filters: level (minimum), messageRegex, excludeDeprecations. decodeJson parses JSON strings inside context (e.g. a downstream API error body) into structured data.',
     schemas.getLogsSchema.shape,
     async (input) => {
       const result = await contextTools.getLogs(getStorageForCall(input), input as schemas.GetLogsInput);
@@ -460,7 +469,7 @@ export function createServer() {
   // Queue job tools
   server.tool(
     'list_queue_jobs',
-    'List queue jobs with optional filtering',
+    'List queue jobs with optional filtering. includeInRequest also returns jobs dispatched inside recent requests (sync connection jobs never appear as separate queue-job entries); the response becomes { jobs, inRequestJobs }.',
     schemas.listQueueJobsSchema.shape,
     async (input) => {
       const result = await queueTools.listQueueJobs(getStorageForCall(input), input as schemas.ListQueueJobsInput);
@@ -567,6 +576,26 @@ export function createServer() {
     schemas.detectMemoryIssuesSchema.shape,
     async (input) => {
       const result = await analysisTools.detectMemoryIssues(getStorageForCall(input), input as schemas.DetectMemoryIssuesInput);
+      return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
+    }
+  );
+
+  // Cross-app correlation
+  server.tool(
+    'trace_downstream',
+    'Match the outgoing HTTP calls of a request on one Clockwork app to the requests they caused on another (downstream) app. Prefers a shared request-id header, else method + path within a time window. Returns pairs with a summary of each downstream request, plus unmatched calls on both sides.',
+    schemas.traceDownstreamSchema.shape,
+    async (input) => {
+      const result = await correlationTools.traceDownstream(
+        getStorageForCall(input),
+        getStorageForCall({
+          baseUrl: input.downstreamBaseUrl,
+          username: input.downstreamUsername,
+          password: input.downstreamPassword,
+          token: input.downstreamToken,
+        }),
+        input as schemas.TraceDownstreamInput
+      );
       return { content: [{ type: 'text', text: JSON.stringify(result, null, 2) }] };
     }
   );

@@ -9,6 +9,7 @@ import type {
   DetectNPlusOneInput,
 } from '../types/tools.js';
 import { filterRequestsByScope } from './utility.js';
+import { classifySql, compileRegex, tablesOf } from './shared.js';
 
 export interface QueryStats {
   totalQueries: number;
@@ -65,28 +66,48 @@ export interface AggregatedNPlusOneResult {
 }
 
 /**
- * Gets database queries executed during a request.
+ * Gets database queries executed during a request, optionally filtered by
+ * duration, SQL regex, table and statement kind, or just counted.
  * @param storage - Storage interface
- * @param input - Request ID and optional slow query filter
- * @returns Array of database queries
+ * @param input - Request ID and filter options
+ * @returns Matching queries, or `{ count }` when countOnly is set
  */
 export async function getQueries(
   storage: Storage,
+  input: GetQueriesInput & { countOnly: true }
+): Promise<{ count: number }>;
+export async function getQueries(
+  storage: Storage,
+  input: GetQueriesInput & { countOnly?: false | undefined }
+): Promise<DatabaseQuery[]>;
+export async function getQueries(
+  storage: Storage,
   input: GetQueriesInput
-): Promise<DatabaseQuery[]> {
+): Promise<DatabaseQuery[] | { count: number }>;
+export async function getQueries(
+  storage: Storage,
+  input: GetQueriesInput
+): Promise<DatabaseQuery[] | { count: number }> {
+  const sqlRegex = input.sqlRegex ? compileRegex(input.sqlRegex, 'sqlRegex') : undefined;
+  const table = input.table?.replace(/[`"[\]]/g, '').toLowerCase();
   const request = await storage.find(input.requestId);
 
-  if (!request?.databaseQueries) {
-    return [];
-  }
-
-  let queries = request.databaseQueries;
+  let queries = request?.databaseQueries ?? [];
 
   if (input.slow && input.threshold) {
     queries = queries.filter((q) => q.duration >= input.threshold!);
   }
+  if (sqlRegex) {
+    queries = queries.filter((q) => sqlRegex.test(q.query ?? ''));
+  }
+  if (table) {
+    queries = queries.filter((q) => tablesOf(q.query ?? '').includes(table));
+  }
+  if (input.kind) {
+    queries = queries.filter((q) => classifySql(q.query ?? '') === input.kind);
+  }
 
-  return queries;
+  return input.countOnly ? { count: queries.length } : queries;
 }
 
 /**
@@ -126,12 +147,7 @@ export async function getQueryStats(
 
   const queriesByType = { select: 0, insert: 0, update: 0, delete: 0, other: 0 };
   for (const q of queries) {
-    const upper = q.query.trim().toUpperCase();
-    if (upper.startsWith('SELECT')) queriesByType.select++;
-    else if (upper.startsWith('INSERT')) queriesByType.insert++;
-    else if (upper.startsWith('UPDATE')) queriesByType.update++;
-    else if (upper.startsWith('DELETE')) queriesByType.delete++;
-    else queriesByType.other++;
+    queriesByType[classifySql(q.query)]++;
   }
 
   return {

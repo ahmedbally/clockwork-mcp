@@ -15,16 +15,32 @@ import type {
   GetMiddlewareChainInput,
   GetRouteDetailsInput,
 } from '../types/tools.js';
+import { LOG_LEVELS } from '../types/tools.js';
+import { compileRegex, decodeJsonStrings, withIso } from './shared.js';
 
-const LOG_LEVELS = ['debug', 'info', 'warning', 'error'] as const;
+/** PHP deprecation notices, which drown out real warnings on older codebases. */
+const DEPRECATION_PATTERN = /\bdeprecated\b/i;
 
 /**
- * Gets log entries for a request with optional level filtering.
+ * Severity rank of a PSR-3 log level; unknown levels rank as 'info'
+ * so they are neither lost by a low threshold nor promoted by a high one.
+ */
+function levelRank(level: string | undefined): number {
+  const index = LOG_LEVELS.indexOf((level ?? '').toLowerCase() as (typeof LOG_LEVELS)[number]);
+  return index === -1 ? LOG_LEVELS.indexOf('info') : index;
+}
+
+/**
+ * Gets log entries for a request with optional level, message and
+ * deprecation filtering, and optional decoding of JSON nested in context.
  * @param storage - Storage interface
- * @param input - Request ID and optional minimum log level
+ * @param input - Request ID and filter options
  * @returns Array of log entries
  */
 export async function getLogs(storage: Storage, input: GetLogsInput): Promise<LogEntry[]> {
+  const messageRegex = input.messageRegex
+    ? compileRegex(input.messageRegex, 'messageRegex')
+    : undefined;
   const request = await storage.find(input.requestId);
 
   if (!request?.log) {
@@ -34,14 +50,24 @@ export async function getLogs(storage: Storage, input: GetLogsInput): Promise<Lo
   let logs = request.log;
 
   if (input.level) {
-    const minLevelIndex = LOG_LEVELS.indexOf(input.level);
-    logs = logs.filter((l) => {
-      const logLevelIndex = LOG_LEVELS.indexOf(l.level as (typeof LOG_LEVELS)[number]);
-      return logLevelIndex >= minLevelIndex;
-    });
+    const minRank = levelRank(input.level);
+    logs = logs.filter((l) => levelRank(l.level) >= minRank);
+  }
+  if (messageRegex) {
+    logs = logs.filter((l) => messageRegex.test(String(l.message ?? '')));
+  }
+  if (input.excludeDeprecations) {
+    logs = logs.filter((l) => !DEPRECATION_PATTERN.test(String(l.message ?? '')));
+  }
+  if (input.decodeJson) {
+    logs = logs.map((l) =>
+      l.context === undefined
+        ? l
+        : { ...l, context: decodeJsonStrings(l.context) as Record<string, unknown> }
+    );
   }
 
-  return logs;
+  return logs.map(withIso);
 }
 
 /**

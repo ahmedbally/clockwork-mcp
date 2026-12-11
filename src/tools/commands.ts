@@ -1,6 +1,7 @@
 import type { Storage } from '../storage/storage.js';
 import type { ClockworkRequest, IndexEntry } from '../types/clockwork.js';
 import type { ListCommandsInput, GetCommandInput } from '../types/tools.js';
+import { withIso } from './shared.js';
 
 /**
  * Lists profiled Artisan command executions.
@@ -45,5 +46,6 @@ export async function getCommand(
   storage: Storage,
   input: GetCommandInput
 ): Promise<ClockworkRequest | null> {
-  return storage.find(input.requestId);
+  const request = await storage.find(input.requestId);
+  return request ? withIso(request) : null;
 }

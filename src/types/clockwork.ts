@@ -59,19 +59,45 @@ export interface RenderedView {
   duration?: number;
 }
 
+/**
+ * An outgoing HTTP call. Depending on the Clockwork version and client,
+ * method/url/status sit at the top level or under `request` / `response`.
+ */
 export interface OutgoingHttpRequest {
-  method: string;
-  url: string;
+  method?: string;
+  url?: string;
   duration?: number;
   responseStatus?: number;
   request?: {
-    headers?: Record<string, string>;
+    method?: string;
+    url?: string;
+    headers?: Record<string, string | string[]>;
     body?: unknown;
+    content?: unknown;
   };
   response?: {
-    headers?: Record<string, string>;
+    status?: number;
+    headers?: Record<string, string | string[]>;
     body?: unknown;
+    content?: unknown;
   };
+  [key: string]: unknown;
+}
+
+/**
+ * A job dispatched during a request, as Clockwork records it in `queueJobs`.
+ * Clockwork records the dispatch, not the outcome, so there is no status field.
+ */
+export interface QueueJobRecord {
+  id?: string;
+  name?: string;
+  connection?: string;
+  queue?: string;
+  data?: unknown;
+  maxTries?: number;
+  timeout?: number;
+  time?: number;
+  [key: string]: unknown;
 }
 
 export interface ClockworkRequest {
@@ -138,6 +164,10 @@ export interface ClockworkRequest {
 
   httpRequests?: OutgoingHttpRequest[];
 
+  // Jobs dispatched during the request. Jobs on the `sync` connection run
+  // inside the request, so they never appear as separate queue-job entries.
+  queueJobs?: QueueJobRecord[];
+
   // User info
   authenticatedUser?: {
     id?: string | number;
@@ -153,6 +183,8 @@ export interface ClockworkRequest {
 export interface IndexEntry {
   id: string;
   time: number;
+  /** `time` as ISO-8601 UTC (second precision). */
+  timeIso?: string;
   method?: string;
   uri?: string;
   controller?: string;

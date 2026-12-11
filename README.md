@@ -106,16 +106,28 @@ Then pass the same password to the MCP tools. Local hosts (same origin or localh
 
 | Tool | Description |
 |------|-------------|
-| `list_requests` | List recent requests with filtering (type, status, URI, method, time range) |
-| `get_request` | Full details of a request by ID |
+| `list_requests` | List recent requests with filters (see below). `afterId` reads forward from an entry and returns a cursor for polling |
+| `get_request` | A request by ID: `summary: true` for a compact digest, `sections` for selected parts, or the full request |
 | `get_latest_request` | Most recent request |
-| `search_requests` | Search by controller, URI, status, or duration |
+| `search_requests` | Search by controller, URI, status, duration, method, regex or time range |
+
+`list_requests` and `search_requests` share these filters: `uriRegex`, `controllerRegex`,
+`methods`, `excludeMethods`, `minStatus` / `maxStatus`, plus `from` / `to`. Substring filters
+(`uri`, `controller`) are case-insensitive.
+
+Full requests can be very large. Start with `get_request { summary: true }` (status,
+duration, errors, query counts, outgoing HTTP calls, jobs), then read only the sections you
+need: `meta`, `headers`, `input`, `log`, `databaseQueries`, `httpRequests`, `queueJobs`,
+`events`, `cache`, `redis`, `views`, `timeline`, `exceptions`. With `sections`, strings
+longer than `maxValueLength` (default 2000) are truncated.
+
+Every entry and request carries `timeIso` (UTC) next to Clockwork's epoch `time`.
 
 ### Database
 
 | Tool | Description |
 |------|-------------|
-| `get_queries` | Queries for a request, with optional slow-query filter |
+| `get_queries` | Queries for a request; filter by `sqlRegex`, `table`, `kind` or slow threshold, or `countOnly` |
 | `analyze_slow_queries` | Slow queries grouped by normalized SQL pattern across requests |
 | `detect_n_plus_one` | N+1 pattern detection across requests |
 | `get_query_stats` | Aggregate query statistics (counts, durations, type breakdown) |
@@ -140,7 +152,7 @@ Then pass the same password to the MCP tools. Local hosts (same origin or localh
 
 | Tool | Description |
 |------|-------------|
-| `get_logs` | Log entries with level filtering |
+| `get_logs` | Log entries; filter by `level`, `messageRegex`, `excludeDeprecations`; `decodeJson` parses JSON nested in context |
 | `get_events` | Dispatched events and listeners |
 | `get_views` | Rendered views |
 | `get_http_requests` | Outgoing HTTP requests |
@@ -170,8 +182,20 @@ Then pass the same password to the MCP tools. Local hosts (same origin or localh
 | Tool | Description |
 |------|-------------|
 | `list_commands` / `get_command` | Profiled artisan command executions |
-| `list_queue_jobs` / `get_queue_job` | Queue job executions |
+| `list_queue_jobs` / `get_queue_job` | Queue job executions; `includeInRequest` adds jobs dispatched inside requests (sync connection) |
 | `list_tests` / `get_test` | Test executions |
+
+### Multi-app tracing
+
+| Tool | Description |
+|------|-------------|
+| `trace_downstream` | Match a request's outgoing HTTP calls to the requests they caused on a second Clockwork app |
+
+`trace_downstream` takes the upstream connection (`baseUrl`, …) plus `downstreamBaseUrl` and
+optional `downstreamUsername` / `downstreamPassword` / `downstreamToken`. It matches on a
+shared request-id header when both apps log one (`correlationHeader`, default `X-Request-Id`),
+otherwise on method and path within `windowSeconds` (default 30) after the upstream request,
+allowing `skewSeconds` (default 5) of clock difference between hosts.
 
 ### Utility
 
@@ -179,6 +203,45 @@ Then pass the same password to the MCP tools. Local hosts (same origin or localh
 |------|-------------|
 | `get_clockwork_status` | Storage status and statistics |
 | `explain_request_flow` | High-level summary of what happened in a request |
+
+## Watching apps from the shell
+
+`clockwork-mcp-remote watch` is a CLI mode that polls one or more apps and prints one line per
+new matching entry, for terminals, CI steps and shell-based agent monitors (which cannot call
+MCP tools):
+
+```bash
+npx clockwork-mcp-remote watch \
+  --base https://shop.example.test --label shop \
+  --base https://api.example.test  --label api --password secret \
+  --match 'webhook|publish' --exclude-method GET \
+  --details errors,http,jobs
+```
+
+```
+[shop] 11:59:49Z POST /api/orders/42/publish → 200 3797ms id=1795953589-9128-1193096522 | jobs: SyncOrderJob[sync] | http: PUT https://api.example.test/orders/42 → 200 | errors: 0
+[api] 11:59:51Z PUT /orders/42 → 200 93ms id=1795953591-3466-1933745350 | jobs: - | http: - | errors: 0
+```
+
+| Flag | Meaning |
+|---|---|
+| `--base <url>` (repeatable) | App to watch; without it, `CLOCKWORK_BASE_URL` / local storage is used |
+| `--label <name>` | Name for the preceding `--base` |
+| `--token` / `--username` / `--password` | Auth; after a `--base` it applies to that base, before any `--base` to all |
+| `--match <regex>` | Case-insensitive regex over URI, controller and command name |
+| `--method` / `--exclude-method` (repeatable) | Include / skip HTTP methods |
+| `--min-status` / `--max-status` | Status range (e.g. `--min-status 400` for failures) |
+| `--types request,command,queue-job,test` | Entry types to report |
+| `--details errors,http,jobs` | Append error count, outgoing HTTP calls and dispatched jobs |
+| `--format line\|json` | One text line or one JSON object per entry |
+| `--exit-on <regex>` | Exit (code 0) once an output line matches |
+| `--since <id\|latest>` | Start after this entry (default `latest`: only new entries) |
+| `--interval <s>` | Poll interval in seconds (default 10) |
+| `--once` | Poll once, then exit |
+
+A failed poll is logged to stderr and retried. After 3 consecutive failures an `unreachable`
+line is printed to stdout, and a `recovered` line once the app answers again, so a quiet
+monitor is never mistaken for "no traffic".
 
 ## Example sessions
 
@@ -201,9 +264,23 @@ eager loading with ->with('products')."
 ```
 You: "Got a 500 on checkout on staging, what happened?"
 
-→ get_latest_request { baseUrl: ..., }
-→ get_logs { requestId: "...", level: "error" }
+→ list_requests { minStatus: 500, baseUrl: ... }
+→ get_request { requestId: "...", summary: true }
+→ get_logs { requestId: "...", level: "error", decodeJson: true }
 → analyze_exceptions { since: "1h" }
+```
+
+**Prove a retry was a no-op:**
+
+```
+→ get_queries { requestId: "...", table: "orders", kind: "update", countOnly: true }
+← { "count": 0 }
+```
+
+**Follow a call across two apps:**
+
+```
+→ trace_downstream { requestId: "...", baseUrl: "https://shop...", downstreamBaseUrl: "https://api..." }
 ```
 
 **Compare environments or apps:**

@@ -58,7 +58,7 @@ describe('Unified Storage', () => {
       const result = await storage.list();
 
       expect(artisan.listRequestsViaArtisan).toHaveBeenCalledWith('/path/to/laravel', {});
-      expect(result).toEqual(mockEntries);
+      expect(result).toEqual([{ ...mockEntries[0], timeIso: '1970-01-01T00:02:03Z' }]);
     });
 
     it('routes findMany() to artisan implementation', async () => {
@@ -116,7 +116,7 @@ describe('Unified Storage', () => {
       const result = await storage.list();
 
       expect(indexParser.parseIndex).toHaveBeenCalledWith('/path/to/storage/clockwork');
-      expect(result).toEqual(mockEntries);
+      expect(result).toEqual([{ ...mockEntries[0], timeIso: '1970-01-01T00:02:03Z' }]);
     });
 
     it('routes latest() to file-based implementation', async () => {

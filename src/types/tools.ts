@@ -42,24 +42,97 @@ export const paginationSchema = z.object({
   offset: z.number().default(0).describe('Number of results to skip'),
 });
 
+// Richer request filters shared by list_requests and search_requests
+export const requestFilterSchema = z.object({
+  uriRegex: z
+    .string()
+    .optional()
+    .describe('Case-insensitive regex over uri (alternative to the uri substring)'),
+  controllerRegex: z.string().optional().describe('Case-insensitive regex over controller'),
+  methods: z.array(z.string()).optional().describe('Only these HTTP methods'),
+  excludeMethods: z
+    .array(z.string())
+    .optional()
+    .describe('Skip these HTTP methods (e.g. ["GET"])'),
+  minStatus: z
+    .number()
+    .optional()
+    .describe('Minimum HTTP status, inclusive (entries without a status are excluded)'),
+  maxStatus: z.number().optional().describe('Maximum HTTP status, inclusive'),
+});
+
 // Request discovery tool schemas
 export const listRequestsSchema = z.object({
-  type: z.enum(['request', 'command']).optional().describe('Filter by request type'),
+  type: z
+    .enum(['request', 'command', 'queue-job', 'test'])
+    .optional()
+    .describe('Filter by entry type'),
   status: z.number().optional().describe('Filter by HTTP status code'),
-  uri: z.string().optional().describe('Filter by URI pattern (substring match)'),
+  uri: z.string().optional().describe('Filter by URI (case-insensitive substring match)'),
   method: z.string().optional().describe('Filter by HTTP method'),
+  ...requestFilterSchema.shape,
+  afterId: z
+    .string()
+    .optional()
+    .describe(
+      'Return only entries recorded after this ID, oldest first. The response becomes ' +
+        '{ entries, cursor }; pass cursor back as afterId to poll for new entries'
+    ),
   ...timeRangeSchema.shape,
   ...paginationSchema.shape,
   ...connectionSchema.shape,
 });
 
 export const searchRequestsSchema = z.object({
-  controller: z.string().optional().describe('Filter by controller name'),
-  uri: z.string().optional().describe('Filter by URI pattern'),
+  controller: z.string().optional().describe('Filter by controller (case-insensitive substring)'),
+  uri: z.string().optional().describe('Filter by URI (case-insensitive substring match)'),
   status: z.number().optional().describe('Filter by HTTP status code'),
   minDuration: z.number().optional().describe('Minimum response duration in ms'),
   maxDuration: z.number().optional().describe('Maximum response duration in ms'),
+  ...requestFilterSchema.shape,
+  ...timeRangeSchema.shape,
   ...paginationSchema.shape,
+  ...connectionSchema.shape,
+});
+
+export const REQUEST_SECTIONS = [
+  'meta',
+  'headers',
+  'input',
+  'log',
+  'databaseQueries',
+  'httpRequests',
+  'queueJobs',
+  'events',
+  'cache',
+  'redis',
+  'views',
+  'timeline',
+  'exceptions',
+] as const;
+
+export type RequestSection = (typeof REQUEST_SECTIONS)[number];
+
+export const getRequestSchema = z.object({
+  requestId: requestIdSchema,
+  summary: z
+    .boolean()
+    .optional()
+    .describe(
+      'Return a compact digest (status, duration, errors, DB counts, outgoing HTTP, jobs) ' +
+        'instead of the full request. Recommended first call; it stays small on any request'
+    ),
+  sections: z
+    .array(z.enum(REQUEST_SECTIONS))
+    .optional()
+    .describe('Only return these parts of the request (default: the full request)'),
+  maxValueLength: z
+    .number()
+    .optional()
+    .describe(
+      'Truncate string values longer than this. Defaults to 2000 when sections is set; ' +
+        'no truncation otherwise'
+    ),
   ...connectionSchema.shape,
 });
 
@@ -68,6 +141,16 @@ export const getQueriesSchema = z.object({
   requestId: requestIdSchema,
   slow: z.boolean().optional().describe('Only return slow queries'),
   threshold: z.number().optional().describe('Slow query threshold in ms'),
+  sqlRegex: z.string().optional().describe('Case-insensitive regex over the SQL'),
+  table: z
+    .string()
+    .optional()
+    .describe('Only queries touching this table (FROM, JOIN, UPDATE, INTO clauses)'),
+  kind: z
+    .enum(['select', 'insert', 'update', 'delete', 'other'])
+    .optional()
+    .describe('Only queries of this statement kind'),
+  countOnly: z.boolean().optional().describe('Return { count } instead of the queries'),
   ...connectionSchema.shape,
 });
 
@@ -128,9 +211,29 @@ export const getRedisCommandsSchema = z.object({
 });
 
 // Context tool schemas
+export const LOG_LEVELS = [
+  'debug',
+  'info',
+  'notice',
+  'warning',
+  'error',
+  'critical',
+  'alert',
+  'emergency',
+] as const;
+
 export const getLogsSchema = z.object({
   requestId: requestIdSchema,
-  level: z.enum(['debug', 'info', 'warning', 'error']).optional().describe('Minimum log level'),
+  level: z.enum(LOG_LEVELS).optional().describe('Minimum log level'),
+  messageRegex: z.string().optional().describe('Case-insensitive regex over the log message'),
+  excludeDeprecations: z
+    .boolean()
+    .optional()
+    .describe('Drop PHP deprecation warnings ("Deprecated", "is deprecated")'),
+  decodeJson: z
+    .boolean()
+    .optional()
+    .describe('Parse JSON strings inside context into structured data'),
   ...connectionSchema.shape,
 });
 
@@ -199,6 +302,13 @@ export const listQueueJobsSchema = z.object({
     .enum(['pending', 'processing', 'completed', 'failed'])
     .optional()
     .describe('Filter by job status'),
+  includeInRequest: z
+    .boolean()
+    .optional()
+    .describe(
+      'Also return jobs dispatched inside recent requests (sync connection jobs never ' +
+        'appear as separate queue-job entries). Scans up to 100 recent requests'
+    ),
   ...timeRangeSchema.shape,
   ...paginationSchema.shape,
   ...connectionSchema.shape,
@@ -267,11 +377,35 @@ export const detectMemoryIssuesSchema = z.object({
   ...connectionSchema.shape,
 });
 
+// Cross-app correlation
+export const traceDownstreamSchema = z.object({
+  requestId: requestIdSchema.describe('Request ID on the upstream app'),
+  ...connectionSchema.shape,
+  downstreamBaseUrl: z.string().describe('Base URL of the downstream Clockwork app'),
+  downstreamUsername: z.string().optional().describe('Downstream Clockwork username'),
+  downstreamPassword: z.string().optional().describe('Downstream Clockwork password'),
+  downstreamToken: z.string().optional().describe('Downstream X-Clockwork-Auth token'),
+  windowSeconds: z
+    .number()
+    .optional()
+    .describe('Seconds after the upstream request ends to search downstream (default 30)'),
+  skewSeconds: z
+    .number()
+    .optional()
+    .describe('Allowed clock skew between the two hosts, in seconds (default 5)'),
+  correlationHeader: z
+    .string()
+    .optional()
+    .describe('Request-id header both apps log, preferred for matching (default X-Request-Id)'),
+});
+
 // Export all schema types - use z.input to get the input type (with optional defaults)
 export type ConnectionInput = z.input<typeof connectionSchema>;
 export type RequestScopeInput = z.input<typeof requestScopeSchema>;
 export type ListRequestsInput = z.input<typeof listRequestsSchema>;
 export type SearchRequestsInput = z.input<typeof searchRequestsSchema>;
+export type GetRequestInput = z.input<typeof getRequestSchema>;
+export type TraceDownstreamInput = z.input<typeof traceDownstreamSchema>;
 export type GetQueriesInput = z.input<typeof getQueriesSchema>;
 export type AnalyzeSlowQueriesInput = z.input<typeof analyzeSlowQueriesSchema>;
 export type DetectNPlusOneInput = z.input<typeof detectNPlusOneSchema>;
