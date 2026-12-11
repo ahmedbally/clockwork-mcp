@@ -71,11 +71,12 @@ export interface AggregatedNPlusOneResult {
  * @param storage - Storage interface
  * @param input - Request ID and filter options
  * @returns Matching queries, or `{ count }` when countOnly is set
+ *   (`{ count: 0, found: false }` when the request does not exist)
  */
 export async function getQueries(
   storage: Storage,
   input: GetQueriesInput & { countOnly: true }
-): Promise<{ count: number }>;
+): Promise<{ count: number; found?: false }>;
 export async function getQueries(
   storage: Storage,
   input: GetQueriesInput & { countOnly?: false | undefined }
@@ -83,14 +84,19 @@ export async function getQueries(
 export async function getQueries(
   storage: Storage,
   input: GetQueriesInput
-): Promise<DatabaseQuery[] | { count: number }>;
+): Promise<DatabaseQuery[] | { count: number; found?: false }>;
 export async function getQueries(
   storage: Storage,
   input: GetQueriesInput
-): Promise<DatabaseQuery[] | { count: number }> {
+): Promise<DatabaseQuery[] | { count: number; found?: false }> {
   const sqlRegex = input.sqlRegex ? compileRegex(input.sqlRegex, 'sqlRegex') : undefined;
   const table = input.table?.replace(/[`"[\]]/g, '').toLowerCase();
   const request = await storage.find(input.requestId);
+
+  // A count of 0 must not "prove" anything about a request that does not exist.
+  if (!request && input.countOnly) {
+    return { count: 0, found: false };
+  }
 
   let queries = request?.databaseQueries ?? [];
 

@@ -21,18 +21,24 @@ const publishRequest = {
   memoryUsage: 12 * 1024 * 1024,
   headers: { 'content-type': ['application/json'] },
   getData: { page: 1 },
+  // Real Clockwork shape: every entry carries `exception`, null unless one was logged.
   log: [
-    { level: 'warning', message: 'Method Foo::bar() is deprecated' },
-    { level: 'warning', message: 'slow cache' },
+    { level: 'warning', message: 'Method Foo::bar() is deprecated', exception: null },
+    { level: 'warning', message: 'slow cache', exception: null },
     {
       level: 'error',
       message: 'failed to sync updated app to dashboard',
       context: {
         response: JSON.stringify({ status: 422, error: { fields: { slug: ['taken'] } } }),
       },
+      exception: null,
     },
-    { level: 'critical', message: 'boom', context: { exception: { class: 'RuntimeException' } } },
-    { level: 'info', message: 'x'.repeat(5000) },
+    {
+      level: 'critical',
+      message: 'boom',
+      exception: { type: 'RuntimeException', message: 'boom!', file: '/app/Foo.php', line: 12 },
+    },
+    { level: 'info', message: 'x'.repeat(5000), exception: null },
   ],
   databaseQueries: [
     { query: 'select * from `rest_hook` where id = 1', duration: 2 },
@@ -140,7 +146,9 @@ describe('get_request summary and sections', () => {
     expect(summary.errors[0].context).toEqual({
       response: { status: 422, error: { fields: { slug: ['taken'] } } },
     });
-    expect(summary.exceptions).toEqual([{ message: 'boom', file: undefined, line: undefined }]);
+    expect(summary.exceptions).toEqual([
+      { type: 'RuntimeException', message: 'boom!', file: '/app/Foo.php', line: 12 },
+    ]);
   });
 
   it('returns only the requested sections, truncated by default', async () => {
@@ -165,6 +173,14 @@ describe('get_request summary and sections', () => {
     );
     const longLog = (result.log as Array<{ message: string }>)[4].message;
     expect(longLog).toMatch(/^x{2000}…\[truncated 3000 chars\]$/);
+  });
+
+  it('counts only log entries that carry an exception', async () => {
+    const result = (await getRequest(storage, {
+      requestId: 'up-1',
+      sections: ['exceptions'],
+    })) as { exceptions: Array<{ message: string }> };
+    expect(result.exceptions.map((e) => e.message)).toEqual(['boom']);
   });
 
   it('honours maxValueLength and the input section', async () => {
@@ -221,9 +237,10 @@ describe('get_queries filters', () => {
     ]);
   });
 
-  it('returns a zero count for unknown requests', async () => {
+  it('flags an unknown request instead of returning a bare zero count', async () => {
     expect(await getQueries(storage, { requestId: 'missing', countOnly: true })).toEqual({
       count: 0,
+      found: false,
     });
   });
 });
@@ -346,6 +363,46 @@ describe('trace_downstream', () => {
       matchedBy: 'header',
       downstream: { id: 'header-match' },
     });
+  });
+
+  it("lets a later header match win over an earlier call's path fallback", async () => {
+    const twoCalls = memoryStorage([
+      {
+        id: 'up-2',
+        time: T0,
+        responseDuration: 100,
+        httpRequests: [
+          { method: 'PUT', url: 'https://api.example.test/orders/1' },
+          {
+            request: {
+              method: 'PUT',
+              url: 'https://api.example.test/orders/1',
+              headers: { 'x-request-id': ['second'] },
+            },
+          },
+        ],
+      } as unknown as Partial<ClockworkRequest> & { id: string; time: number },
+    ]);
+    const downstream = memoryStorage([
+      {
+        id: 'for-second',
+        time: T0 + 1,
+        method: 'PUT',
+        uri: '/orders/1',
+        headers: { 'x-request-id': ['second'] } as unknown as Record<string, string>,
+      },
+      { id: 'for-first', time: T0 + 2, method: 'PUT', uri: '/orders/1' },
+    ]);
+
+    const result = await traceDownstream(twoCalls, downstream, {
+      requestId: 'up-2',
+      downstreamBaseUrl: 'x',
+    });
+    expect(result.pairs.map((p) => [p.matchedBy, p.downstream.id])).toEqual([
+      ['method+path', 'for-first'],
+      ['header', 'for-second'],
+    ]);
+    expect(result.warning).toBeUndefined();
   });
 
   it('reports a missing upstream request', async () => {

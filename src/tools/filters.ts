@@ -23,7 +23,7 @@ export interface EntryFilters {
   controller?: string;
   /** Case-insensitive regex over controller. */
   controllerRegex?: string;
-  /** Case-insensitive regex over uri, controller and commandName together. */
+  /** Case-insensitive regex over uri, controller, command, job and test names together. */
   match?: string;
   /** Single HTTP method (case-insensitive). */
   method?: string;
@@ -81,7 +81,13 @@ export function createEntryMatcher(filters: EntryFilters): (entry: IndexEntry) =
     if (controller && !entry.controller?.toLowerCase().includes(controller)) return false;
     if (controllerRegex && !controllerRegex.test(entry.controller ?? '')) return false;
     if (match) {
-      const haystacks = [entry.uri, entry.controller, entry.commandName];
+      const haystacks = [
+        entry.uri,
+        entry.controller,
+        entry.commandName,
+        entry.jobName,
+        entry.testName,
+      ];
       if (!haystacks.some((h) => h !== undefined && match.test(h))) return false;
     }
 

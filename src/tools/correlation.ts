@@ -7,6 +7,8 @@ import { toIso } from './shared.js';
 const DEFAULT_WINDOW_SECONDS = 30;
 const DEFAULT_SKEW_SECONDS = 5;
 const DEFAULT_CORRELATION_HEADER = 'x-request-id';
+/** Entries the storage listing returns at most. */
+const LISTING_CAP = 100;
 
 export interface TracePair {
   call: string;
@@ -115,8 +117,9 @@ export async function traceDownstream(
     window: { fromIso: toIso(start), toIso: toIso(end) },
   };
 
+  // Only a full listing can have cut off older entries.
   const oldestListed = listed.length > 0 ? Math.min(...listed.map((e) => e.time)) : undefined;
-  if (oldestListed !== undefined && oldestListed > start) {
+  if (listed.length >= LISTING_CAP && oldestListed !== undefined && oldestListed > start) {
     result.warning =
       'The downstream listing (latest 100 entries) does not reach back to the window start; ' +
       'older downstream requests may be missing from the match';
@@ -127,31 +130,49 @@ export async function traceDownstream(
   candidates.sort((a, b) => a.time - b.time);
   const used = new Set<string>();
 
+  // Pass 1: header matches for every call, so a method+path fallback for an
+  // earlier call cannot take the request a later call's header points to.
+  const matches = new Map<
+    OutgoingHttpRequest,
+    { request: ClockworkRequest; by: TracePair['matchedBy'] }
+  >();
   for (const call of calls) {
+    const correlationId = headerValue(call.request?.headers, header);
+    if (!correlationId) continue;
+    const match = candidates.find(
+      (c) => !used.has(c.id) && headerValue(c.headers, header) === correlationId
+    );
+    if (match) {
+      used.add(match.id);
+      matches.set(call, { request: match, by: 'header' });
+    }
+  }
+
+  // Pass 2: method + path for the rest, earliest unused candidate first.
+  for (const call of calls) {
+    if (matches.has(call)) continue;
     const { method, url } = describeHttpCall(call);
     const callPath = pathOf(url);
-    const correlationId = headerValue(call.request?.headers, header);
-
-    const sameEndpoint = candidates.filter(
+    const match = candidates.find(
       (c) =>
         !used.has(c.id) &&
         (!method || c.method?.toUpperCase() === method) &&
         samePath(callPath, pathOf(c.uri))
     );
-
-    let match: ClockworkRequest | undefined;
-    let matchedBy: TracePair['matchedBy'] = 'method+path';
-    if (correlationId) {
-      match = candidates.find(
-        (c) => !used.has(c.id) && headerValue(c.headers, header) === correlationId
-      );
-      if (match) matchedBy = 'header';
-    }
-    match ??= sameEndpoint[0];
-
     if (match) {
       used.add(match.id);
-      result.pairs.push({ call: describeCall(call), matchedBy, downstream: buildSummary(match) });
+      matches.set(call, { request: match, by: 'method+path' });
+    }
+  }
+
+  for (const call of calls) {
+    const match = matches.get(call);
+    if (match) {
+      result.pairs.push({
+        call: describeCall(call),
+        matchedBy: match.by,
+        downstream: buildSummary(match.request),
+      });
     } else {
       result.unmatchedCalls.push(describeCall(call));
     }

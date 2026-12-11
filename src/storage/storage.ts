@@ -28,6 +28,11 @@ export interface Storage {
    * Returns an empty array when `afterId` is unknown to a local driver.
    */
   listAfter(afterId: string, limit?: number): Promise<IndexEntry[]>;
+  /**
+   * Throws when the backend is not there at all (HTTP 404 from the base URL).
+   * Local drivers omit it.
+   */
+  ping?(): Promise<void>;
 }
 
 /**
@@ -135,6 +140,7 @@ export function createStorage(options: StorageOptions): Storage {
       latest: () => httpStorage.latest(),
       list: () => httpStorage.list(),
       listAfter: (afterId, limit) => httpStorage.listAfter(afterId, limit),
+      ping: () => httpStorage.ping(),
     };
   }
 

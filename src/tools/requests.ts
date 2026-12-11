@@ -190,12 +190,11 @@ export function describeJob(job: QueueJobRecord): JobSummary {
 }
 
 /**
- * Whether a log entry records an exception (Clockwork stores it on the entry
- * or under `context.exception`).
+ * Whether a log entry records an exception. Clockwork writes `exception` on
+ * every log entry, as null when nothing was thrown.
  */
 function isExceptionLog(entry: LogEntry): boolean {
-  const record = entry as LogEntry & { exception?: unknown };
-  return record.exception !== undefined || entry.context?.exception !== undefined;
+  return entry.exception !== null && typeof entry.exception === 'object';
 }
 
 /**
@@ -204,8 +203,9 @@ function isExceptionLog(entry: LogEntry): boolean {
 function describeEntry(request: ClockworkRequest): string {
   if (request.type === 'command') return `artisan ${request.commandName ?? ''}`.trim();
   if (request.type === 'queue-job')
-    return `job ${request.controller ?? request.commandName ?? ''}`.trim();
-  if (request.type === 'test') return `test ${request.controller ?? request.uri ?? ''}`.trim();
+    return `job ${request.jobName ?? request.controller ?? request.commandName ?? ''}`.trim();
+  if (request.type === 'test')
+    return `test ${request.testName ?? request.controller ?? request.uri ?? ''}`.trim();
   return [request.method, request.uri].filter(Boolean).join(' ');
 }
 
@@ -234,7 +234,7 @@ export interface RequestSummary {
   };
   httpOut: HttpCallSummary[];
   jobs: JobSummary[];
-  exceptions: Array<{ message: string; file?: string; line?: number }>;
+  exceptions: Array<{ type?: string; message: string; file?: string; line?: number }>;
 }
 
 /**
@@ -288,9 +288,10 @@ export function buildSummary(request: ClockworkRequest): RequestSummary {
     httpOut: (request.httpRequests ?? []).map(describeHttpCall),
     jobs: (request.queueJobs ?? []).map(describeJob),
     exceptions: logs.filter(isExceptionLog).map((l) => ({
-      message: String(l.message ?? '').slice(0, 1000),
-      file: l.file,
-      line: l.line,
+      type: l.exception?.type,
+      message: String(l.exception?.message ?? l.message ?? '').slice(0, 1000),
+      file: l.exception?.file,
+      line: l.exception?.line,
     })),
   };
 }

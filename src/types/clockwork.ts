@@ -26,10 +26,23 @@ export interface RedisCommand {
   connection?: string;
 }
 
+/** An exception attached to a log entry, as Clockwork's Log::formatException writes it. */
+export interface LoggedException {
+  type?: string;
+  message?: string;
+  code?: number | string;
+  file?: string;
+  line?: number;
+  trace?: unknown;
+  previous?: LoggedException | null;
+}
+
 export interface LogEntry {
   level: string;
   message: string;
   context?: Record<string, unknown>;
+  /** Present on every entry; null unless the entry logged an exception. */
+  exception?: LoggedException | null;
   time?: number;
   file?: string;
   line?: number;
@@ -126,6 +139,8 @@ export interface ClockworkRequest {
 
   // Command fields
   commandName?: string;
+  jobName?: string;
+  testName?: string;
   commandArguments?: Record<string, unknown>;
   commandArgumentsDefaults?: Record<string, unknown>;
   commandOptions?: Record<string, unknown>;
@@ -192,4 +207,8 @@ export interface IndexEntry {
   responseDuration?: number;
   type: RequestType;
   commandName?: string;
+  /** Job class, for queue-job entries. */
+  jobName?: string;
+  /** Test name, for test entries. */
+  testName?: string;
 }

@@ -241,7 +241,14 @@ npx clockwork-mcp-remote watch \
 
 A failed poll is logged to stderr and retried. After 3 consecutive failures an `unreachable`
 line is printed to stdout, and a `recovered` line once the app answers again, so a quiet
-monitor is never mistaken for "no traffic".
+monitor is never mistaken for "no traffic". A base URL that answers 404 (wrong URL, or
+Clockwork disabled for the host) counts as a failed poll.
+
+`watch` and `list_requests { afterId }` follow Clockwork's storage order (`/{id}/next/{n}`).
+With the default file storage that is the order requests finished in, so nothing is skipped.
+With SQL storage, Clockwork orders by ID, which is assigned when a request starts; a request
+that started before the cursor entry but finished after it is not returned by `next`, so a
+very slow request can be missed.
 
 ## Example sessions
 
@@ -307,7 +314,7 @@ npm run lint      # eslint
 
 ## Requirements
 
-- Node.js 18+
+- Node.js 18.7+
 - A Laravel application with [itsgoingd/clockwork](https://github.com/itsgoingd/clockwork) installed
 - Any MCP client (OpenCode, Claude Code, Cursor, etc.)
 

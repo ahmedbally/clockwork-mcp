@@ -13,7 +13,8 @@ export interface HttpStorageOptions {
 }
 
 interface ClockworkHttpClient {
-  fetchJson(path: string, init?: RequestInit): Promise<unknown>;
+  /** With strict404, a 404 throws instead of returning null. */
+  fetchJson(path: string, init?: RequestInit, strict404?: boolean): Promise<unknown>;
 }
 
 /**
@@ -45,6 +46,8 @@ export function toIndexEntry(payload: ClockworkRequest): IndexEntry {
     responseStatus: payload.responseStatus,
     responseDuration: payload.responseDuration,
     commandName: payload.commandName,
+    jobName: payload.jobName,
+    testName: payload.testName,
   };
 }
 
@@ -62,7 +65,7 @@ function createClient(options: HttpStorageOptions): ClockworkHttpClient {
   };
 
   return {
-    async fetchJson(path: string, init: RequestInit = {}): Promise<unknown> {
+    async fetchJson(path: string, init: RequestInit = {}, strict404 = false): Promise<unknown> {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), timeout);
 
@@ -92,6 +95,12 @@ function createClient(options: HttpStorageOptions): ClockworkHttpClient {
         }
 
         if (response.status === 404) {
+          if (strict404) {
+            throw new Error(
+              'Clockwork API not found (HTTP 404) at this base URL: check the URL and that ' +
+                'Clockwork is enabled for this host (clockwork.enable)'
+            );
+          }
           return null;
         }
 
@@ -170,7 +179,11 @@ export function createHttpStorage(options: HttpStorageOptions) {
    * Performs an authenticated JSON request, retrying once after a fresh
    * authentication attempt if the server rejects the cached token.
    */
-  async function authedFetch(path: string, init: RequestInit = {}): Promise<unknown> {
+  async function authedFetch(
+    path: string,
+    init: RequestInit = {},
+    strict404 = false
+  ): Promise<unknown> {
     const token = options.auth ? await ensureToken(client, options.auth, authState) : undefined;
 
     if (token) {
@@ -184,7 +197,7 @@ export function createHttpStorage(options: HttpStorageOptions) {
     }
 
     try {
-      return await client.fetchJson(path, init);
+      return await client.fetchJson(path, init, strict404);
     } catch (error) {
       // Token may have expired (tokens are password hashes with static cost) - retry once
       const isAuthError = error instanceof Error && error.message.includes('403');
@@ -192,13 +205,17 @@ export function createHttpStorage(options: HttpStorageOptions) {
         authState.token = undefined;
         const freshToken = await ensureToken(client, options.auth, authState);
         if (freshToken) {
-          return client.fetchJson(path, {
-            ...init,
-            headers: {
-              ...((init.headers as Record<string, string>) ?? {}),
-              'X-Clockwork-Auth': freshToken,
+          return client.fetchJson(
+            path,
+            {
+              ...init,
+              headers: {
+                ...((init.headers as Record<string, string>) ?? {}),
+                'X-Clockwork-Auth': freshToken,
+              },
             },
-          });
+            strict404
+          );
         }
       }
       throw error;
@@ -208,7 +225,8 @@ export function createHttpStorage(options: HttpStorageOptions) {
   return {
     async find(requestId: string): Promise<ClockworkRequest | null> {
       const data = await authedFetch(`/${encodeURIComponent(requestId)}`);
-      return (data as ClockworkRequest | null) ?? null;
+      // Clockwork answers "nothing" with a false body as well as with 404.
+      return (data as ClockworkRequest | null) || null;
     },
 
     async findMany(requestIds: string[]): Promise<ClockworkRequest[]> {
@@ -220,14 +238,12 @@ export function createHttpStorage(options: HttpStorageOptions) {
         requestIds.map((id) => authedFetch(`/${encodeURIComponent(id)}`))
       );
 
-      return requests.filter(
-        (r): r is ClockworkRequest => r !== null && r !== undefined
-      );
+      return requests.filter((r): r is ClockworkRequest => Boolean(r));
     },
 
     async latest(): Promise<ClockworkRequest | null> {
       const data = await authedFetch('/latest');
-      return (data as ClockworkRequest | null) ?? null;
+      return (data as ClockworkRequest | null) || null;
     },
 
     async list(limit = 100): Promise<IndexEntry[]> {
@@ -270,10 +286,20 @@ export function createHttpStorage(options: HttpStorageOptions) {
           ? [data as ClockworkRequest]
           : [];
 
-      return requests
-        .filter((r) => r && r.id && r.id !== afterId)
-        .map(toIndexEntry)
-        .sort((a, b) => a.time - b.time);
+      // Keep the server's order: it is storage order, which the next cursor
+      // must follow. File storage stores a request when it ends, so a slow
+      // request can sit after one that started later; sorting by start time
+      // would move the cursor past entries not yet returned.
+      return requests.filter((r) => r && r.id && r.id !== afterId).map(toIndexEntry);
+    },
+
+    /**
+     * Confirms the Clockwork API answers at this base URL. A real Clockwork
+     * answers /latest with 200 even when nothing is recorded yet, so a 404
+     * means a wrong URL or Clockwork disabled; throws in that case.
+     */
+    async ping(): Promise<void> {
+      await authedFetch('/latest', {}, true);
     },
   };
 }

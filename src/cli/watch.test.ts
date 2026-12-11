@@ -105,6 +105,9 @@ describe('parseWatchArgs', () => {
     expect(parseWatchArgs(['--details', 'sql'])).toEqual({
       error: expect.stringMatching(/--details/),
     });
+    expect(parseWatchArgs(['--types', 'requests'])).toEqual({
+      error: expect.stringMatching(/--types/),
+    });
     expect(parseWatchArgs(['--nope'])).toHaveProperty('error');
   });
 
@@ -251,6 +254,50 @@ describe('watch loop', () => {
     expect(out).toHaveLength(3);
   });
 
+  it('prints an entry without details when the details fetch fails', async () => {
+    const real = memoryStorage([{ id: 'r0', time: T0 }]);
+    const flaky: Storage = {
+      ...real,
+      find: () => Promise.reject(new Error('timeout')),
+    };
+    const { out, err } = await runTicks(options(['--details', 'jobs']), { default: flaky }, 2, () =>
+      real.push({ id: 'r1', time: T0 + 1, method: 'POST', uri: '/x' })
+    );
+    expect(out).toEqual(['[default] 11:59:41Z POST /x id=r1']);
+    expect(err).toEqual(['[default] details for r1 unavailable: timeout']);
+  });
+
+  it('retries an entry whose handling failed instead of skipping it', async () => {
+    const real = memoryStorage([{ id: 'r0', time: T0 }]);
+    let failOnce = true;
+    const opts = options([]);
+    // Fail the poll after r1 is listed but before it is printed.
+    const flaky: Storage = {
+      ...real,
+      listAfter: async (id, n) => {
+        const entries = await real.listAfter(id, n);
+        if (failOnce && entries.length > 0) {
+          failOnce = false;
+          return entries.map((e) =>
+            e.id === 'r1'
+              ? {
+                  ...e,
+                  get uri(): string {
+                    throw new Error('boom');
+                  },
+                }
+              : e
+          );
+        }
+        return entries;
+      },
+    };
+    const { out } = await runTicks(opts, { default: flaky }, 3, (n) => {
+      if (n === 1) real.push({ id: 'r1', time: T0 + 1, method: 'GET', uri: '/r1' });
+    });
+    expect(out).toEqual(['[default] 11:59:41Z GET /r1 id=r1']);
+  });
+
   it('reports the very first entry of an app that was empty at start', async () => {
     const storage = memoryStorage([]);
     const { out } = await runTicks(options([]), { default: storage }, 3, (n) => {
@@ -280,6 +327,61 @@ describe('HTTP listAfter and the built CLI against a fake Clockwork server', () 
     expect((await storage.listAfter('a', 10)).map((e) => e.id)).toEqual(['b', 'c']);
     expect((await storage.listAfter('a', 1)).map((e) => e.id)).toEqual(['b']);
     expect(await storage.listAfter('c', 10)).toEqual([]);
+  });
+
+  it('follows store order, so a slow request stored late is reported once', async () => {
+    // X started before Y but finished after it, so the index holds A, Y, X.
+    fake = await startFakeClockwork([
+      { id: 'A', time: T0, type: 'request', method: 'GET', uri: '/a' },
+      { id: 'Y', time: T0 + 12, type: 'request', method: 'GET', uri: '/y' },
+      { id: 'X', time: T0 + 10, type: 'request', method: 'GET', uri: '/x' },
+    ]);
+    const storage = createHttpStorage({ baseUrl: fake.baseUrl });
+    expect((await storage.listAfter('A', 10)).map((e) => e.id)).toEqual(['Y', 'X']);
+
+    const { out } = await runTicks(options(['--since', 'A']), { default: storage }, 3);
+    expect(out.map((l) => l.split(' ').at(-1))).toEqual(['id=Y', 'id=X']);
+  });
+
+  it('reports a base answering 404 as unreachable', async () => {
+    fake = await startFakeClockwork([]);
+    const storage = createHttpStorage({ baseUrl: `${fake.baseUrl}/not-clockwork` });
+    const { out, err } = await runTicks(options([]), { default: storage }, 4);
+    expect(err[0]).toMatch(/HTTP 404/);
+    expect(out).toEqual([expect.stringMatching(/unreachable: Clockwork API not found/)]);
+  });
+
+  it('treats an empty Clockwork store as reachable and reports its first entries', async () => {
+    fake = await startFakeClockwork([]);
+    const storage = createHttpStorage({ baseUrl: fake.baseUrl });
+    const { out, err } = await runTicks(options([]), { default: storage }, 3, (n) => {
+      if (n === 1) {
+        fake!.push({ id: 'f1', time: T0, type: 'request', method: 'GET', uri: '/1' });
+        fake!.push({ id: 'f2', time: T0 + 1, type: 'request', method: 'GET', uri: '/2' });
+      }
+    });
+    expect(err).toEqual([]);
+    expect(out.map((l) => l.split(' ').at(-1))).toEqual(['id=f1', 'id=f2']);
+  });
+
+  it('names queue jobs from jobName and matches it', async () => {
+    fake = await startFakeClockwork([
+      { id: 'a', time: T0, type: 'request', uri: '/a' },
+      {
+        id: 'j',
+        time: T0 + 1,
+        type: 'queue-job',
+        jobName: 'App\\Jobs\\SendInvoice',
+        responseDuration: 12,
+      },
+    ]);
+    const storage = createHttpStorage({ baseUrl: fake.baseUrl });
+    const { out } = await runTicks(
+      options(['--since', 'a', '--match', 'SendInvoice', '--once']),
+      { default: storage },
+      1
+    );
+    expect(out).toEqual(['[default] 11:59:41Z job App\\Jobs\\SendInvoice 12ms id=j']);
   });
 
   const cli = join(process.cwd(), 'dist', 'index.js');

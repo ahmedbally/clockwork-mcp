@@ -32,7 +32,7 @@
   "license": "MIT",
   "homepage": "https://github.com/ahmedbally/clockwork-mcp#readme",
   "engines": {
-    "node": ">=18"
+    "node": ">=18.7"
   },
   "files": [
     "dist"

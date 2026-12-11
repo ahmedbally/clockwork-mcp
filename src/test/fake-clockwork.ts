@@ -8,7 +8,8 @@ export interface FakeRequest {
 }
 
 /**
- * Minimal Clockwork HTTP API (/__clockwork) over an in-memory list, serving
+ * Minimal Clockwork HTTP API (/__clockwork) over an in-memory list (kept in
+ * insertion order, which stands for store order), serving
  * /latest, /{id}, /{id}/extended, /{id}/previous/{n} and /{id}/next/{n}.
  * Set `failing` to make every call return HTTP 500.
  */
@@ -16,7 +17,9 @@ export async function startFakeClockwork(initial: FakeRequest[] = []) {
   const requests = [...initial];
   const state = { failing: false, token: undefined as string | undefined };
 
-  const sorted = () => [...requests].sort((a, b) => a.time - b.time);
+  // Store order, like Clockwork's file index: a request is appended when it
+  // ends, so it is not necessarily ordered by its start `time`.
+  const sorted = () => [...requests];
 
   const server: Server = createServer((req, res) => {
     const send = (status: number, body: unknown) => {
@@ -32,7 +35,8 @@ export async function startFakeClockwork(initial: FakeRequest[] = []) {
     const path = (req.url ?? '').replace(/^\/__clockwork/, '');
     const all = sorted();
 
-    if (path === '/latest') return send(all.length ? 200 : 404, all[all.length - 1]);
+    // Real Clockwork answers an empty store with 200 and a `false` body.
+    if (path === '/latest') return send(200, all.length ? all[all.length - 1] : false);
 
     const match = path.match(/^\/([^/]+)(?:\/(extended|previous|next)(?:\/(\d+))?)?$/);
     if (!match) return send(404, undefined);
