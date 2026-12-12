@@ -9,6 +9,7 @@
   },
   "scripts": {
     "build": "tsup",
+    "prepack": "npm run build",
     "dev": "tsup --watch",
     "test": "vitest",
     "test:run": "vitest run",
