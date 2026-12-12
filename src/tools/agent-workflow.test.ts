@@ -405,6 +405,22 @@ describe('trace_downstream', () => {
     expect(result.warning).toBeUndefined();
   });
 
+  it('fetches no downstream requests when there is nothing to match', async () => {
+    const quiet = memoryStorage([{ id: 'up-3', time: T0, method: 'GET', uri: '/' }]);
+    const downstream = memoryStorage([{ id: 'd1', time: T0 + 1, method: 'GET', uri: '/' }]);
+    const fetched: string[][] = [];
+    const spy = {
+      ...downstream,
+      findMany: (ids: string[]) => {
+        fetched.push(ids);
+        return downstream.findMany(ids);
+      },
+    };
+    const result = await traceDownstream(quiet, spy, { requestId: 'up-3', downstreamBaseUrl: 'x' });
+    expect(fetched).toEqual([[]]);
+    expect(result.unmatchedDownstream.map((e) => e.id)).toEqual(['d1']);
+  });
+
   it('reports a missing upstream request', async () => {
     const result = await traceDownstream(upstream, memoryStorage([]), {
       requestId: 'nope',

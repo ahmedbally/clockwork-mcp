@@ -126,7 +126,17 @@ export async function traceDownstream(
   }
 
   const calls = source.httpRequests ?? [];
-  const candidates = await downstream.findMany(inWindow.map((e) => e.id));
+
+  // Full downstream requests are only needed for matching (headers live there),
+  // and fetching each one is slow on a busy app: skip the fetch when there is
+  // nothing to match, and fetch only entries whose method some call used.
+  const callMethods = new Set(calls.map((c) => describeHttpCall(c).method));
+  const anyMethod = callMethods.has(undefined);
+  const toFetch =
+    calls.length === 0
+      ? []
+      : inWindow.filter((e) => anyMethod || callMethods.has(e.method?.toUpperCase()));
+  const candidates = await downstream.findMany(toFetch.map((e) => e.id));
   candidates.sort((a, b) => a.time - b.time);
   const used = new Set<string>();
 

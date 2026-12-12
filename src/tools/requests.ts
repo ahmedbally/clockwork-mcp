@@ -267,7 +267,7 @@ export function buildSummary(request: ClockworkRequest): RequestSummary {
     request: describeEntry(request),
     controller: request.controller,
     status: request.responseStatus,
-    exitCode: request.commandExitCode,
+    exitCode: request.commandExitCode ?? undefined,
     durationMs: ms(request.responseDuration),
     memoryMB:
       request.memoryUsage !== undefined

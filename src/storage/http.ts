@@ -46,8 +46,9 @@ export function toIndexEntry(payload: ClockworkRequest): IndexEntry {
     responseStatus: payload.responseStatus,
     responseDuration: payload.responseDuration,
     commandName: payload.commandName,
-    jobName: payload.jobName,
-    testName: payload.testName,
+    // Clockwork sends null for fields that do not apply; leave them out.
+    jobName: payload.jobName ?? undefined,
+    testName: payload.testName ?? undefined,
   };
 }
 
